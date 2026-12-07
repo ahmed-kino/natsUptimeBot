@@ -68,6 +68,13 @@ class Result(models.Model):
 * Run `make shell` to execute into the container
 * Run tests `make test`
 
+Tests need PostgreSQL but not NATS: publishing to NATS is mocked.
+
+## Dependencies
+
+* `requirements.txt`: runtime dependencies (Python 3.13, Django 5.2 LTS), installed by `Dockerfile.prod`
+* `requirements-dev.txt`: runtime plus dev tools (`black`, `isort`, `ipdb`), installed by the dev `Dockerfile`
+
 ## Reset DB:
 
 * Run `make shell` to execute into the container
