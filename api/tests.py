@@ -1,5 +1,6 @@
 from django.forms.models import model_to_dict
 from django.test import TestCase
+from rest_framework.exceptions import ValidationError
 
 from .models import Check, Result, Target
 from .serializers import CheckSerializer, ResultSerializer, TargetSerializer
@@ -70,21 +71,14 @@ class ResultSerializerTest(TestCase):
 
         self.check_instance = Check.objects.create(**self.check_data)
         self.result_data = {
-            "check_field": {
-                "id": self.check_instance.id,
-                "target": model_to_dict(self.target),
-                "name": self.check_instance.name,
-                "data": self.check_instance.data,
-            },
+            "check_id": self.check_instance.id,
             "timestamp": "2023-07-17T12:00:00+00:00",
             "data": {"result_key": "result_value"},
         }
 
     def test_valid_result_serialization(self):
         serializer = ResultSerializer(data=self.result_data)
-        if not serializer.is_valid():
-            print(serializer.errors)
-        self.assertTrue(serializer.is_valid())
+        self.assertTrue(serializer.is_valid(), serializer.errors)
         result_instance = serializer.save()
 
         self.assertIsInstance(result_instance, Result)
@@ -95,9 +89,25 @@ class ResultSerializerTest(TestCase):
         self.assertEqual(result_instance.data, self.result_data["data"])
 
     def test_invalid_result_serialization_missing_check(self):
-        del self.result_data["check_field"]
+        del self.result_data["check_id"]
         serializer = ResultSerializer(data=self.result_data)
         self.assertFalse(serializer.is_valid())
+
+    def test_result_serialization_unknown_check(self):
+        self.result_data["check_id"] = self.check_instance.id + 1000
+        serializer = ResultSerializer(data=self.result_data)
+        self.assertTrue(serializer.is_valid())
+        with self.assertRaises(ValidationError):
+            serializer.save()
+
+    def test_result_representation_includes_check_id(self):
+        result = Result.objects.create(
+            check_field=self.check_instance,
+            timestamp="2023-07-17T12:00:00+00:00",
+            data={},
+        )
+        data = ResultSerializer(result).data
+        self.assertEqual(data["check_id"], self.check_instance.id)
 
     def tearDown(self):
         Result.objects.all().delete()
