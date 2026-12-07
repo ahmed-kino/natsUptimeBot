@@ -1,246 +1,211 @@
-# NATS UPTIME BOT
+# NATS Uptime Bot
 
-This is a demo django app to view how we're laying out the model for NATS UPTIME BOT
+An event-driven uptime monitor built with **Django REST Framework**, **NATS JetStream**,
+**React** and **Argo Events**.
 
-## Model
+You add a check in the UI. Django stores it and publishes a `check.created` event to NATS.
+Argo Events starts a probe workflow that sends requests to the target and posts results
+back to the API. Each new result is published to NATS again and streamed live to the
+dashboard over WebSockets.
 
-the model's architecture looks like the following
+## Contents
 
-```python
-from django.db import models
-from django.contrib.postgres.fields import JSONField
+- [Architecture](#architecture)
+- [Project layout](#project-layout)
+- [Getting started](#getting-started)
+- [Development commands](#development-commands)
+- [API usage](#api-usage)
+- [Further docs](#further-docs)
 
+## Architecture
 
-class Target(models.Model):
-    domain_name = models.CharField(max_length=255)
-
-
-class Check(models.Model):
-    target = models.ForeignKey(Target, on_delete=models.CASCADE)
-    name = models.CharField(max_length=255)
-    data = JSONField()
-
-class Result(models.Model):
-    check = models.ForeignKey(Check, on_delete=models.CASCADE)
-    timestamp = models.DateTimeField()
-    data = JSONField()
+```mermaid
+flowchart LR
+    ui[React UI] -- REST --> api[Django API]
+    api <--> db[(PostgreSQL)]
+    api -- "check.created / check.deleted<br/>result.created.&lt;id&gt;" --> nats{{NATS JetStream}}
+    nats -- "check events" --> argo[Argo Events]
+    argo -- "create / delete Workflow" --> probe[Probe<br/>checks/http_check.py]
+    probe -- HTTP --> target[(Target)]
+    probe -- "POST /api/results/" --> api
+    nats -- "results over WebSocket" --> ui
 ```
 
-## Run: DEV
+See **[docs/architecture.md](docs/architecture.md)** for the component breakdown, data
+model, check lifecycle sequence diagram and the list of NATS subjects.
+
+### Data model
+
+| Model | Fields |
+|-------|--------|
+| `Target` | `domain_name` |
+| `Check` | `target` → `Target`, `name` (unique), `data` (JSON: method, interval, status codes, headers, …) |
+| `Result` | `check_field` → `Check`, `timestamp`, `data` (JSON: status code, reason, response time, …) |
+
+## Project layout
+
+| Path | Description |
+|------|-------------|
+| `api/` | Django app: models, serializers and REST views for targets, checks and results |
+| `nats_integration/` | Signals that publish model events to NATS |
+| `natsUptimeBot/` | Django project: settings (`local`, `production`) and URLs |
+| `ui/` | React + TypeScript dashboard ([ui/README.md](ui/README.md)) |
+| `checks/` | HTTP probe container used by the Argo workflows ([checks/README.md](checks/README.md)) |
+| `k8s/` | Kubernetes manifests and setup notes: Argo Events, ArgoCD, PostgreSQL, NATS ([k8s/README.md](k8s/README.md)) |
+| `docs/` | Project documentation |
+
+## Getting started
 
 ### Prerequisites
-1. make sure you have `docker` and `docker compose` installed. [Installation Guid](https://docs.docker.com/engine/install/)
-2. make sure you have `cmake` installed. [Installation Guid](https://www.gnu.org/software/make/)
 
-### Running the API
+- [Docker](https://docs.docker.com/engine/install/) with Docker Compose
+- [GNU Make](https://www.gnu.org/software/make/)
 
-* clone the repo `$ git clone git@github.com:ahmed-kino/natsUptimeBot.git`
+### Run the stack
 
-* change directory to the repo `$ cd natsUptimeBot`
+```sh
+git clone git@github.com:ahmed-kino/natsUptimeBot.git
+cd natsUptimeBot
+cp .envrc.example .envrc   # then fill in the values
+make compose               # docker compose up
+```
 
-* copy the env example to a new file `$ cp .envrc.example .envrc`
+| Service | URL |
+|---------|-----|
+| Django API | http://127.0.0.1:8000/api/ |
+| Django admin | http://127.0.0.1:8000/admin/ |
+| React UI | http://127.0.0.1:3000 |
+| NATS (client / WebSocket) | `nats://127.0.0.1:4222` / `ws://127.0.0.1:9222` |
+| PostgreSQL | `127.0.0.1:5432` |
 
-* Then run `$ make compose` to run the server
+The UI reads its settings from `ui/.envrc` (`REACT_APP_API_URL`, `REACT_APP_NATS_SERVER`).
 
 ### Run migrations
 
-* Run `$ make shell` to execute into the container
+```sh
+make shell   # open a shell in the API container
+make init    # makemigrations + migrate
+```
 
-* Run migration `$ make init`
+## Development commands
 
-## Format
+Run these inside the API container (`make shell`).
 
-* Run `make shell` to execute into the container
-* Run format `make format`
+| Command | Description |
+|---------|-------------|
+| `make test` | Run the Django test suite. Needs PostgreSQL. NATS is mocked. |
+| `make format` | Format code with `black` |
+| `make sort` | Sort imports with `isort` |
+| `make fmt` | `format` + `sort` |
+| `make init` | Create and apply migrations |
+| `make clean` | Reset the database. ⚠️ **This also deletes every `*/migrations` directory.** |
 
-## Sort
+Run these from the host:
 
-* Run `make shell` to execute into the container
-* Run sort `make sort`
+| Command | Description |
+|---------|-------------|
+| `make compose` | Start the full stack with Docker Compose |
+| `make shell` | Open a shell in the API container |
+| `make db` | Open `psql` in the PostgreSQL container |
+| `make build` / `make push` | Build / push the production API image (`Dockerfile.prod`) |
+| `make build-ui` / `make push-ui` | Build / push the production UI image |
 
-## Format & Sort
+### Dependencies
 
-* Run `make shell` to execute into the container
-* Run `make fmt` to format and sort
+- `requirements.txt`: runtime dependencies (Python 3.13, Django 5.2 LTS), installed by `Dockerfile.prod`
+- `requirements-dev.txt`: runtime dependencies plus dev tools (`black`, `isort`, `ipdb`), installed by the dev `Dockerfile`
 
-## Tests
+## API usage
 
-* Run `make shell` to execute into the container
-* Run tests `make test`
+Base URL: `http://127.0.0.1:8000/api/`
 
-Tests need PostgreSQL but not NATS: publishing to NATS is mocked.
+| Endpoint | Methods |
+|----------|---------|
+| `targets/`, `targets/<id>/` | `GET`, `POST` / `GET`, `PUT`, `PATCH`, `DELETE` |
+| `checks/`, `checks/<id>/` | `GET`, `POST` / `GET`, `PUT`, `PATCH`, `DELETE` |
+| `results/`, `results/<id>/` | `GET`, `POST` / `GET`, `PUT`, `PATCH`, `DELETE` |
 
-## Dependencies
+### Create a target
 
-* `requirements.txt`: runtime dependencies (Python 3.13, Django 5.2 LTS), installed by `Dockerfile.prod`
-* `requirements-dev.txt`: runtime plus dev tools (`black`, `isort`, `ipdb`), installed by the dev `Dockerfile`
+```sh
+curl -X POST -H "Content-Type: application/json" \
+  -d '{"domain_name": "https://example.com"}' \
+  http://127.0.0.1:8000/api/targets/
+```
 
-## Reset DB:
+### Create a check
 
-* Run `make shell` to execute into the container
-* Run `make clean` to reset the database **NOTE that this command will remove `*/migrations` directories from the code**
+If no target with this `domain_name` exists yet, the API creates it. A
+`check.created` event is published to NATS.
 
+```sh
+curl -X POST -H "Content-Type: application/json" -d '{
+  "target": {"domain_name": "https://example.com"},
+  "name": "example-http",
+  "data": {
+    "method": "GET",
+    "interval": "5",
+    "status_code": ["[200 - 299]"],
+    "headers": {"auth": "some token"}
+  }
+}' http://127.0.0.1:8000/api/checks/
+```
 
-## Adding data with DRF:
+### Create a result
 
-1. if you want to add data to the target run the following command:
-    ```sh
-    curl -X POST -H "Content-Type: application/json" -d '{
-        "domain_name": "first_domain"
-    }' http://127.0.0.1:8000/api/targets/
-    ```
+The probe usually sends this request. A `result.created.<check_id>` event is published
+to NATS.
 
-2. if you want to add data to the checks run the following command:
-   ```sh
-   curl -X POST -H "Content-Type: application/json" -d '{
-       "target": {
-           "domain_name": "first_domain"
-       },
-       "name": "http",
-       "data": {
-         "http_method": "GET",
-         "status_code": 200,
-         "port": 443,
-         "headers": {"auth": "some token"}
-       }
-   }' http://127.0.0.1:8000/api/checks/
-   ```
+```sh
+curl -X POST -H "Content-Type: application/json" -d '{
+  "check_id": 1,
+  "timestamp": "2023-07-18T09:30:00+02:00",
+  "data": {"status_code": 200, "reason": "OK", "response_time": "123.45"}
+}' http://127.0.0.1:8000/api/results/
+```
 
-3. if you want to add data to the results run the following command:
-   ```sh
-   curl -X POST -H "Content-Type: application/json" -d '{
-       "check_field": {
-           "target": {
-               "domain_name": "first_domain"
-           },
-           "name": "https",
-           "data": {
-             "http_method": "GET",
-             "status_code": 200,
-             "port": 443,
-             "headers": {"auth": "some token"}
-           }
-       },
-       "timestamp": "2023-07-18T09:30:00+02:00",
-       "data": {
-             "http_method": "GET",
-             "status_code": 404,
-             "port": 443,
-             "headers": {"auth": "some token"}
-           }
-   }' http://127.0.0.1:8000/api/results/
-   ```
+### List resources
 
-## Getting data from DRF:
+```sh
+curl http://127.0.0.1:8000/api/targets/
+curl http://127.0.0.1:8000/api/checks/
+curl http://127.0.0.1:8000/api/results/
+```
 
-1. if you want get a list of targets
-   
-   ```sh
-    curl http://127.0.0.1:8000/api/targets/
-   ```
-   response:
-    ```json
-    [
-        {
-             "id": 1,
-             "domain_name": "first_domain"
-        },
-        {
-             "id": 2,
-            "domain_name": "second_domain"
-        },
-     ...
-    ]
-    ```
+<details>
+<summary>Example responses</summary>
 
-2. if you want get a list of checks
+`GET /api/checks/`
 
-   ```sh
-    curl http://127.0.0.1:8000/api/checks/
-   ```
-   results:
-   ```json
-    [
-        {
-            "id": 1,
-            "target": {
-            "id": 7,
-                "domain_name": "second_domain"
-            },
-            "name": "ssh",
-            "data": {
-                "port": 22
-            }
-        },
-        {
-            "id": 2,
-            "target": {
-              "id": 8,
-              "domain_name": "first_domain"
-            },
-            "name": "http",
-            "data": {
-                "port": 443,
-                "headers": {
-                    "auth": "some token"
-                },
-                "http_method": "GET",
-                "status_code": 200
-            }
-        },
-        ...
-    ]
-   ```
-3. if you want get a list of results
+```json
+[
+  {
+    "id": 1,
+    "target": {"id": 1, "domain_name": "https://example.com"},
+    "name": "example-http",
+    "data": {"method": "GET", "interval": "5", "status_code": ["[200 - 299]"]}
+  }
+]
+```
 
-   ```sh
-    curl http://127.0.0.1:8000/api/results/
-   ```
-   results:
-   ```json
-   [
-       {
-           "id": 1,
-           "check_field": {
-               "id": 8,
-               "target": {
-                   "id": 14,
-                   "domain_name": "first_domain"
-               },
-               "name": "ssh",
-               "data": {
-                   "port": 22
-               }
-           },
-           "timestamp": "2023-07-18T07:30:00Z",
-           "data": {
-               "status": "timeout"
-           }
-       },
-       {
-           "id": 2,
-           "check_field": {
-               "id": 9,
-               "target": {
-                   "id": 15,
-                   "domain_name": "second_domain"
-               },
-               "name": "ssh",
-               "data": {
-                   "port": 22
-               }
-           },
-           "timestamp": "2023-07-18T07:30:00Z",
-           "data": {
-               "status": "timeout"
-           }
-       },
-       ...
-   ]
-   ```
+`GET /api/results/`
 
-4. if you want to probe http check for a specific target
+```json
+[
+  {
+    "id": 1,
+    "check_id": 1,
+    "timestamp": "2023-07-18T07:30:00Z",
+    "data": {"status_code": 200, "reason": "OK", "response_time": "123.45"}
+  }
+]
+```
 
-    ```sh
-        ./checks/http_check.py -d "https://api.github.com"
-    ```
+</details>
+
+## Further docs
+
+- [docs/architecture.md](docs/architecture.md): architecture, data model and event flow
+- [checks/README.md](checks/README.md): probe image and the event payload it expects
+- [k8s/README.md](k8s/README.md): Kubernetes setup (Argo Events, ArgoCD, PostgreSQL, NATS)
+- [ui/README.md](ui/README.md): UI scripts
