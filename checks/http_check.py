@@ -2,7 +2,7 @@
 import base64
 import json
 import sys
-from datetime import datetime
+from datetime import datetime, timezone
 from time import sleep
 
 import requests
@@ -27,7 +27,7 @@ class HttpCheck:
 
         result_data = {
             "check_id": self.data["id"],
-            "timestamp": datetime.now().isoformat(),
+            "timestamp": datetime.now(timezone.utc).isoformat(),
             "data": {
                 "status_code": response.status_code,
                 "reason": response.reason,
@@ -41,6 +41,7 @@ class HttpCheck:
         post_to_result = requests.post(
             "http://nats-uptime-bot-service.uptimebot.svc.cluster.local:8000/api/results/",
             json=result_data,
+            timeout=10,
         )
         print(result_data)
         print(post_to_result)
