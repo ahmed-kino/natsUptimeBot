@@ -1,6 +1,10 @@
+import logging
+
 from rest_framework import serializers
 
 from .models import Check, Result, Target
+
+logger = logging.getLogger(__name__)
 
 
 class TargetSerializer(serializers.ModelSerializer):
@@ -20,9 +24,7 @@ class CheckSerializer(serializers.ModelSerializer):
         target_data = validated_data.pop("target")
         target, created = Target.objects.get_or_create(**target_data)
         if created:
-            print(
-                f"target {target.domain_name} did not exist so a new target got created in the DB"
-            )
+            logger.info("Created new target %s", target.domain_name)
         check = Check.objects.create(target=target, **validated_data)
         return check
 
