@@ -67,8 +67,17 @@ model, check lifecycle sequence diagram and the list of NATS subjects.
 git clone git@github.com:ahmed-kino/natsUptimeBot.git
 cd natsUptimeBot
 cp .envrc.example .envrc   # then fill in the values
+printf 'REACT_APP_API_URL=http://127.0.0.1:8000\nREACT_APP_NATS_SERVER=ws://127.0.0.1:9222\n' > ui/.envrc
 make compose               # docker compose up
 ```
+
+`docker-compose.yml` loads `ui/.envrc` for the `ui` service, so create it before
+`make compose`. The file is gitignored. It holds two variables:
+
+| Variable | Local value | Notes |
+|----------|-------------|-------|
+| `REACT_APP_API_URL` | `http://127.0.0.1:8000` | Base URL of the Django API. Leave out `/api`: the UI appends `/api/checks/` itself. |
+| `REACT_APP_NATS_SERVER` | `ws://127.0.0.1:9222` | NATS WebSocket endpoint |
 
 | Service | URL |
 |---------|-----|
@@ -77,8 +86,6 @@ make compose               # docker compose up
 | React UI | http://127.0.0.1:3000 |
 | NATS (client / WebSocket) | `nats://127.0.0.1:4222` / `ws://127.0.0.1:9222` |
 | PostgreSQL | `127.0.0.1:5432` |
-
-The UI reads its settings from `ui/.envrc` (`REACT_APP_API_URL`, `REACT_APP_NATS_SERVER`).
 
 ### Run migrations
 
