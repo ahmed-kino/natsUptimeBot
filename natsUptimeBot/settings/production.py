@@ -1,8 +1,10 @@
+from .base import *  # noqa: F401,F403
+
 DEBUG = False
 
 ALLOWED_HOSTS = ["nats-uptime-bot-service.uptimebot.svc.cluster.local"]
 
-CORS_ORIGIN_WHITELIST = [
+CORS_ALLOWED_ORIGINS = [
     "http://nats-uptime-bot-ui-service.uptimebot.svc.cluster.local",
 ]
 

@@ -6,4 +6,4 @@ class NatsIntegrationConfig(AppConfig):
     name = "nats_integration"
 
     def ready(self):
-        import nats_integration.signals
+        import nats_integration.signals  # noqa: F401
